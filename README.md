@@ -19,7 +19,7 @@ Originally developed by Creon Levit and Paul Gazis at NASA, Viewpoints has been 
 - **9 selectable colormaps** — Viridis, Plasma, Inferno, Turbo, Hot, Cool, Grayscale, Blue-Red (viewport-aware density recomputation on zoom/pan). Color based on density or any variable.
 - **Marginal histograms** — staircase outlines along each axis, adjustable number of bins, per-plot toggle
 - **Grid lines** at nice values with aligned tick labels. Perplot toggle.
-- **Hover datapoint details** — hover over a point to see all variable values in a popup (toggle with **T** key or global checkbox; off by default)
+- **Hover datapoint details** — hover over a point to see all variable values in a popup (toggle with **T** key or global checkbox; on by default)
 - **Selection rectangle** with real-time coordinate and percentage display
 - **Status bar** — persistent display of dataset info and selection count with percentage
 - **Automatic point sizing and opacity** — default point size and opacity scale with dataset size and zoom level

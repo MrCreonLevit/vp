@@ -1000,7 +1000,7 @@ void ControlPanel::CreateAllPlotsSubPage() {
 
     // Additional All-only controls
     m_globalTooltipCheck = new wxCheckBox(plotsPage, wxID_ANY, "Hover shows datapoint details");
-    m_globalTooltipCheck->SetValue(false);
+    m_globalTooltipCheck->SetValue(true);
     pSizer->Add(m_globalTooltipCheck, 0, wxLEFT, 8);
 
     auto* deferRedraws = new wxCheckBox(plotsPage, wxID_ANY, "Defer redraws - fast w/big data");

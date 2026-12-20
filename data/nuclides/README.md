@@ -29,6 +29,7 @@ columns, and writes `nuclides.parquet`.
 | N | int16 | — | Neutron number |
 | A | int16 | — | Mass number (Z + N) |
 | symbol | string | — | Element symbol |
+| element | string | — | Element name (e.g. "hydrogen", "helium") |
 | binding_per_A | float32 | keV | Binding energy per nucleon |
 | mass_excess | float32 | keV | Mass excess |
 | atomic_mass | float32 | μu | Atomic mass in micro-u |

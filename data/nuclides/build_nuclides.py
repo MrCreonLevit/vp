@@ -23,6 +23,30 @@ import os
 API_URL = "https://nds.iaea.org/relnsd/v1/data?fields=ground_states&nuclides=all"
 OUTPUT = "nuclides.parquet"
 
+ELEMENT_NAMES = [
+    "neutron",
+    "hydrogen", "helium", "lithium", "beryllium", "boron", "carbon",
+    "nitrogen", "oxygen", "fluorine", "neon", "sodium", "magnesium",
+    "aluminum", "silicon", "phosphorus", "sulfur", "chlorine", "argon",
+    "potassium", "calcium", "scandium", "titanium", "vanadium", "chromium",
+    "manganese", "iron", "cobalt", "nickel", "copper", "zinc",
+    "gallium", "germanium", "arsenic", "selenium", "bromine", "krypton",
+    "rubidium", "strontium", "yttrium", "zirconium", "niobium", "molybdenum",
+    "technetium", "ruthenium", "rhodium", "palladium", "silver", "cadmium",
+    "indium", "tin", "antimony", "tellurium", "iodine", "xenon",
+    "cesium", "barium", "lanthanum", "cerium", "praseodymium", "neodymium",
+    "promethium", "samarium", "europium", "gadolinium", "terbium", "dysprosium",
+    "holmium", "erbium", "thulium", "ytterbium", "lutetium", "hafnium",
+    "tantalum", "tungsten", "rhenium", "osmium", "iridium", "platinum",
+    "gold", "mercury", "thallium", "lead", "bismuth", "polonium",
+    "astatine", "radon", "francium", "radium", "actinium", "thorium",
+    "protactinium", "uranium", "neptunium", "plutonium", "americium", "curium",
+    "berkelium", "californium", "einsteinium", "fermium", "mendelevium", "nobelium",
+    "lawrencium", "rutherfordium", "dubnium", "seaborgium", "bohrium", "hassium",
+    "meitnerium", "darmstadtium", "roentgenium", "copernicium", "nihonium", "flerovium",
+    "moscovium", "livermorium", "tennessine", "oganesson",
+]
+
 
 def download():
     print("  Downloading ground-state data from IAEA NDS...")
@@ -45,6 +69,9 @@ def clean(df):
     out["N"] = pd.to_numeric(df["n"], errors="coerce")
     out["A"] = out["Z"] + out["N"]
     out["symbol"] = df["symbol"].astype(str).str.strip()
+    out["element"] = out["Z"].map(
+        lambda z: ELEMENT_NAMES[int(z)] if pd.notna(z) and 0 <= int(z) < len(ELEMENT_NAMES) else ""
+    )
 
     # --- Masses (keV and micro-u) ---
     # IAEA "binding" field is already binding energy per nucleon (keV)

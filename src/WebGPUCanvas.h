@@ -215,7 +215,7 @@ private:
     void UpdateOverflowState();
 
     // Display settings
-    bool m_showTooltip = false;
+    bool m_showTooltip = true;
     bool m_showUnselected = true;
     float m_bgBrightness = 0.0f;
     bool m_useAdditive = true;
