@@ -8,6 +8,23 @@ Viewpoints is a tool for visual exploration of high-dimensional data. It display
 
 Originally developed by Creon Levit and Paul Gazis at NASA, Viewpoints has been modernized with a contemporary graphics and UI stack while preserving the interactive exploration workflow of the original.
 
+## Download (macOS, Apple Silicon)
+
+**[Download Viewpoints.dmg](https://github.com/MrCreonLevit/vp/releases/latest/download/Viewpoints.dmg)** — standalone macOS app for Apple Silicon (M1/M2/M3/M4). No dependencies required. *(For Intel Macs or other platforms, see [Building from source](#building-from-source) below.)*
+
+1. Download and open `Viewpoints.dmg`
+2. Drag `vp.app` to Applications
+3. The DMG is **ad-hoc signed, not notarized**, so macOS Gatekeeper will block it until you remove the quarantine flag (or [build from source](#building-from-source) instead):
+   ```bash
+   xattr -cr /Applications/vp.app
+   ```
+4. Double-click `vp.app` to launch
+
+To load data: drag a CSV, TSV, or Parquet file onto the app, use **File → Open**, or run it from the terminal:
+```bash
+/Applications/vp.app/Contents/MacOS/vp data/nuclides/nuclides-with-pictures.parquet
+```
+
 ## Features
 
 ### Data Visualization
@@ -76,20 +93,6 @@ Originally developed by Creon Levit and Paul Gazis at NASA, Viewpoints has been 
 | Build System | CMake |
 | Platforms | macOS (Linux/Windows possible with platform surface code) |
 
-## Download
-
-**[Viewpoints.dmg](https://github.com/MrCreonLevit/vp/releases/latest/download/Viewpoints.dmg)** — standalone macOS app for Apple Silicon. No dependencies required.
-
-1. Download and open the DMG
-2. Drag `vp.app` to Applications
-3. The DMG is **ad-hoc signed, not notarized**. macOS Gatekeeper will block it until you strip the quarantine flag. That command disables a real OS integrity check — only do this for a build you trust, or **build from source** below instead:
-   ```bash
-   xattr -cr /Applications/vp.app
-   ```
-4. Double-click `vp.app` to launch
-
-To load data: drag a file onto the app, or use File → Open. Supports CSV, TSV, and Parquet.
-
 ## Building from source
 
 ### Prerequisites (macOS)
@@ -107,9 +110,9 @@ brew install apache-arrow
 ### Build
 
 ```bash
-mkdir build && cd build
-cmake ..
-cmake --build .
+git clone https://github.com/MrCreonLevit/vp.git
+cd vp
+make
 ```
 
 CMake will report whether Parquet support is enabled:
@@ -120,17 +123,14 @@ CMake will report whether Parquet support is enabled:
 ### Run
 
 ```bash
+# Default (loads data/sampledata.txt)
 ./build/vp.app/Contents/MacOS/vp
-```
 
-With a data file:
-```bash
+# With a data file (CSV, TSV, or Parquet)
+./build/vp.app/Contents/MacOS/vp data/nuclides/nuclides-with-pictures.parquet
 ./build/vp.app/Contents/MacOS/vp -i data/sampledata.txt
-./build/vp.app/Contents/MacOS/vp data.parquet
-```
 
-Or as a macOS app:
-```bash
+# Or launch as a macOS app
 open build/vp.app
 ```
 
