@@ -2,6 +2,8 @@
 #include "ViewpointsApp.h"
 #include "MainFrame.h"
 #include <wx/cmdline.h>
+#include <wx/filename.h>
+#include <wx/stdpaths.h>
 #include <iostream>
 #include <string>
 
@@ -53,8 +55,16 @@ bool ViewpointsApp::OnInit() {
         }
     } else if (!m_inputFile.empty()) {
         frame->LoadFileFromPath(m_inputFile.ToStdString());
-    } else if (wxFileExists("data/sampledata.txt")) {
-        frame->LoadFileFromPath("data/sampledata.txt");
+    } else {
+        wxString bundled = wxFileName(wxStandardPaths::Get().GetResourcesDir(),
+                                      "nuclides-with-pictures.parquet").GetFullPath();
+        if (wxFileExists(bundled)) {
+            frame->LoadFileFromPath(bundled.ToStdString());
+        } else if (wxFileExists("data/nuclides/nuclides-with-pictures.parquet")) {
+            frame->LoadFileFromPath("data/nuclides/nuclides-with-pictures.parquet");
+        } else if (wxFileExists("data/sampledata.txt")) {
+            frame->LoadFileFromPath("data/sampledata.txt");
+        }
     }
 
     return true;

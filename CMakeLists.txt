@@ -50,14 +50,15 @@ set(VIEWPOINTS_SOURCES
       $<$<PLATFORM_ID:Darwin>:src/ColorPanelHelper.mm>
 )
 
-# --- App icon ---
+# --- App icon & bundled sample dataset ---
 if(APPLE)
     set(APP_ICON "${CMAKE_SOURCE_DIR}/src/vp.icns")
-    set_source_files_properties(${APP_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
+    set(SAMPLE_DATA "${CMAKE_SOURCE_DIR}/data/nuclides/nuclides-with-pictures.parquet")
+    set_source_files_properties(${APP_ICON} ${SAMPLE_DATA} PROPERTIES MACOSX_PACKAGE_LOCATION "Resources")
 endif()
 
 # --- Executable ---
-add_executable(vp ${VIEWPOINTS_SOURCES} ${APP_ICON})
+add_executable(vp ${VIEWPOINTS_SOURCES} ${APP_ICON} ${SAMPLE_DATA})
 
 target_include_directories(vp PRIVATE
     ${WGPU_INCLUDE_DIR}
