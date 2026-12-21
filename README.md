@@ -10,7 +10,7 @@ Originally developed by Creon Levit and Paul Gazis at NASA, Viewpoints has been 
 
 ## Download (macOS, Apple Silicon)
 
-**[Download Viewpoints.dmg](https://github.com/MrCreonLevit/vp/releases/latest/download/Viewpoints.dmg)** — standalone macOS app for Apple Silicon (M1/M2/M3/M4). No dependencies required. *(For Intel Macs or other platforms, see [Building from source](#building-from-source) below.)*
+**[Download Viewpoints.dmg](https://github.com/MrCreonLevit/vp/releases/latest/download/Viewpoints.dmg)** — standalone macOS app for Apple Silicon. No dependencies required. *(For Intel Macs or other platforms, see [Building from source](#building-from-source) below.)*
 
 1. Download and open `Viewpoints.dmg`
 2. Drag `vp.app` to Applications
