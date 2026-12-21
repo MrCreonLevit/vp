@@ -23,11 +23,11 @@ void DataSet::columnRange(size_t col, float& minVal, float& maxVal) const {
 }
 
 void DataManager::clearPointImageSource() {
-    m_pngParquetCol = -1;
+    m_imageParquetCols.clear();
     m_pngFileRows.clear();
     m_pngCacheFileRow = -1;
-    m_pngCache.clear();
-    m_data.pointImageColumnName.clear();
+    m_imageCache.clear();
+    m_data.pointImageColumnNames.clear();
 }
 
 void DataManager::appendRowIndexColumn() {
@@ -478,7 +478,7 @@ size_t DataManager::removeSelectedRows(const std::vector<int>& selection) {
         }
         m_pngFileRows = std::move(newRows);
         m_pngCacheFileRow = -1;
-        m_pngCache.clear();
+        m_imageCache.clear();
     }
 
     fprintf(stderr, "Removed %zu selected rows, %zu rows remaining\n",
@@ -536,42 +536,56 @@ bool DataManager::saveAsCsv(const std::string& path, const std::vector<int>& sel
 #include <parquet/types.h>
 #include <numeric>
 
-static int FindPngParquetColumn(parquet::ParquetFileReader* pq) {
+static std::vector<int> FindImageParquetColumns(parquet::ParquetFileReader* pq) {
+    std::vector<int> cols;
     auto md = pq->metadata();
     if (!md || md->num_row_groups() < 1)
-        return -1;
+        return cols;
     for (int c = 0; c < md->num_columns(); c++) {
         const auto* descr = md->schema()->Column(c);
         if (descr->physical_type() != parquet::Type::BYTE_ARRAY)
             continue;
-        std::shared_ptr<parquet::ColumnReader> colReader = pq->RowGroup(0)->Column(c);
-        auto* br = dynamic_cast<parquet::ByteArrayReader*>(colReader.get());
-        if (!br)
+        if (descr->converted_type() == parquet::ConvertedType::UTF8)
             continue;
         const int16_t maxDef = descr->max_definition_level();
-        while (br->HasNext()) {
-            int16_t def = 0;
-            parquet::ByteArray ba{};
-            int64_t nread = 0;
-            br->ReadBatch(1, &def, nullptr, &ba, &nread);
-            if (nread != 1)
-                continue;
-            if (def < maxDef)
-                continue;
-            if (ba.len >= 8 && ba.ptr &&
-                ba.ptr[0] == 0x89 && ba.ptr[1] == 'P' &&
-                ba.ptr[2] == 'N' && ba.ptr[3] == 'G')
-                return c;
-            break;  // first non-null value is not a PNG
+        bool foundNonNull = false;
+        for (int rg = 0; rg < md->num_row_groups() && !foundNonNull; ++rg) {
+            std::shared_ptr<parquet::ColumnReader> colReader = pq->RowGroup(rg)->Column(c);
+            auto* br = dynamic_cast<parquet::ByteArrayReader*>(colReader.get());
+            if (!br)
+                break;
+            while (br->HasNext()) {
+                int16_t def = 0;
+                parquet::ByteArray ba{};
+                int64_t nread = 0;
+                br->ReadBatch(1, &def, nullptr, &ba, &nread);
+                if (nread != 1)
+                    continue;
+                if (def < maxDef)
+                    continue;
+                foundNonNull = true;
+                if (ba.ptr && imageBlobWithinLimits(ba.ptr, static_cast<size_t>(ba.len))) {
+                    if (cols.size() < kMaxPointImageCols) {
+                        cols.push_back(c);
+                    } else {
+                        fprintf(stderr, "  Skipping extra image column '%s' (max %zu)\n",
+                                descr->name().c_str(), kMaxPointImageCols);
+                    }
+                }
+                break;  // first non-null value determines whether column holds images
+            }
         }
     }
-    return -1;
+    return cols;
 }
 
-static bool ReadPngAtParquetRow(const std::string& path, int col, int64_t fileRow,
-                                std::vector<uint8_t>& out) {
+static bool ReadImagesAtParquetRow(const std::string& path,
+                                   const std::vector<int>& cols,
+                                   const std::vector<std::string>& names,
+                                   int64_t fileRow,
+                                   std::vector<PointImage>& out) {
     out.clear();
-    if (col < 0 || fileRow < 0)
+    if (cols.empty() || fileRow < 0)
         return false;
     std::unique_ptr<parquet::ParquetFileReader> file;
     try {
@@ -580,43 +594,55 @@ static bool ReadPngAtParquetRow(const std::string& path, int col, int64_t fileRo
         return false;
     }
     auto md = file->metadata();
-    if (!md || col >= md->num_columns() || fileRow >= md->num_rows())
+    if (!md || fileRow >= md->num_rows())
         return false;
 
-    int64_t left = fileRow;
+    int64_t rowInGroup = fileRow;
     int rg = 0;
     for (; rg < md->num_row_groups(); ++rg) {
         int64_t n = md->RowGroup(rg)->num_rows();
-        if (left < n)
+        if (rowInGroup < n)
             break;
-        left -= n;
+        rowInGroup -= n;
     }
     if (rg >= md->num_row_groups())
         return false;
 
-    const auto* descr = md->schema()->Column(col);
-    if (descr->physical_type() != parquet::Type::BYTE_ARRAY)
-        return false;
-    auto colReader = file->RowGroup(rg)->Column(col);
-    auto* br = dynamic_cast<parquet::ByteArrayReader*>(colReader.get());
-    if (!br)
-        return false;
-    while (left > 0) {
-        int64_t skipped = br->Skip(left);
-        if (skipped <= 0)
-            return false;
-        left -= skipped;
+    auto rgReader = file->RowGroup(rg);
+    for (size_t i = 0; i < cols.size(); ++i) {
+        int col = cols[i];
+        if (col < 0 || col >= md->num_columns())
+            continue;
+        const auto* descr = md->schema()->Column(col);
+        if (descr->physical_type() != parquet::Type::BYTE_ARRAY)
+            continue;
+        auto colReader = rgReader->Column(col);
+        auto* br = dynamic_cast<parquet::ByteArrayReader*>(colReader.get());
+        if (!br)
+            continue;
+        int64_t left = rowInGroup;
+        bool ok = true;
+        while (left > 0) {
+            int64_t skipped = br->Skip(left);
+            if (skipped <= 0) { ok = false; break; }
+            left -= skipped;
+        }
+        if (!ok)
+            continue;
+        int16_t def = 0;
+        parquet::ByteArray ba{};
+        int64_t nread = 0;
+        br->ReadBatch(1, &def, nullptr, &ba, &nread);
+        if (nread != 1 || def < descr->max_definition_level())
+            continue;
+        if (!ba.ptr || !imageBlobWithinLimits(ba.ptr, static_cast<size_t>(ba.len)))
+            continue;
+        PointImage img;
+        img.label = (i < names.size()) ? names[i] : descr->name();
+        img.bytes.assign(ba.ptr, ba.ptr + ba.len);
+        out.push_back(std::move(img));
     }
-    int16_t def = 0;
-    parquet::ByteArray ba{};
-    int64_t nread = 0;
-    br->ReadBatch(1, &def, nullptr, &ba, &nread);
-    if (nread != 1 || def < descr->max_definition_level())
-        return false;
-    if (!ba.ptr || !pngIhdrWithinLimits(ba.ptr, static_cast<size_t>(ba.len)))
-        return false;
-    out.assign(ba.ptr, ba.ptr + ba.len);
-    return true;
+    return !out.empty();
 }
 #endif
 
@@ -755,11 +781,11 @@ bool DataManager::loadParquetFile(const std::string& path, ProgressCallback prog
         ? std::min(fileRows, static_cast<int64_t>(maxRows))
         : fileRows;
 
-    int pngColIdx = FindPngParquetColumn(reader->parquet_reader());
+    std::vector<int> imageColIdxs = FindImageParquetColumns(reader->parquet_reader());
     std::vector<int> readCols;
     readCols.reserve(static_cast<size_t>(md->num_columns()));
     for (int c = 0; c < md->num_columns(); c++) {
-        if (c != pngColIdx)
+        if (std::find(imageColIdxs.begin(), imageColIdxs.end(), c) == imageColIdxs.end())
             readCols.push_back(c);
     }
     if (readCols.empty()) {
@@ -805,10 +831,10 @@ bool DataManager::loadParquetFile(const std::string& path, ProgressCallback prog
     int numCols = table->num_columns();
     int64_t numRows = table->num_rows();
 
-    if (pngColIdx >= 0) {
-        m_data.pointImageColumnName = md->schema()->Column(pngColIdx)->name();
-        fprintf(stderr, "  PNG column '%s' will be decoded on hover\n",
-                m_data.pointImageColumnName.c_str());
+    for (int idx : imageColIdxs) {
+        std::string name = md->schema()->Column(idx)->name();
+        m_data.pointImageColumnNames.push_back(name);
+        fprintf(stderr, "  Image column '%s' will be decoded on hover\n", name.c_str());
     }
 
     // Identify accepted columns (numeric + string types; PNG column was not read)
@@ -1062,8 +1088,8 @@ bool DataManager::loadParquetFile(const std::string& path, ProgressCallback prog
     m_data.data.shrink_to_fit();
     appendRowIndexColumn();
 
-    if (pngColIdx >= 0) {
-        m_pngParquetCol = pngColIdx;
+    if (!imageColIdxs.empty()) {
+        m_imageParquetCols = std::move(imageColIdxs);
         m_pngFileRows.resize(m_data.numRows);
         std::iota(m_pngFileRows.begin(), m_pngFileRows.end(), int64_t{0});
     }
@@ -1071,24 +1097,30 @@ bool DataManager::loadParquetFile(const std::string& path, ProgressCallback prog
 #endif // HAS_PARQUET
 }
 
-bool DataManager::readPointImage(size_t row, std::vector<uint8_t>& out) const {
+bool DataManager::readPointImages(size_t row, std::vector<PointImage>& out) const {
     out.clear();
-    if (row >= m_pngFileRows.size() || m_pngParquetCol < 0)
+    if (row >= m_pngFileRows.size() || m_imageParquetCols.empty())
         return false;
     const int64_t fileRow = m_pngFileRows[row];
     if (fileRow < 0)
         return false;
-    if (fileRow == m_pngCacheFileRow && !m_pngCache.empty()) {
-        out = m_pngCache;
+    if (fileRow == m_pngCacheFileRow) {
+        if (m_imageCache.empty())
+            return false;
+        out = m_imageCache;
         return true;
     }
 #ifndef HAS_PARQUET
     return false;
 #else
-    if (!ReadPngAtParquetRow(m_filePath, m_pngParquetCol, fileRow, out))
+    if (!ReadImagesAtParquetRow(m_filePath, m_imageParquetCols,
+                                m_data.pointImageColumnNames, fileRow, out)) {
+        m_pngCacheFileRow = fileRow;
+        m_imageCache.clear();
         return false;
+    }
     m_pngCacheFileRow = fileRow;
-    m_pngCache = out;
+    m_imageCache = out;
     return true;
 #endif
 }

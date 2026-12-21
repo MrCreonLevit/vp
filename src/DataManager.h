@@ -15,6 +15,12 @@ constexpr size_t kMaxStdinSnapshotLines = 20'000'000;
 constexpr size_t kMaxStdinSnapshotBytes = 512ull * 1024 * 1024;
 constexpr size_t kMaxPngBlobBytes = 256 * 1024;
 constexpr uint32_t kMaxPngDecodeDim = 1024;
+constexpr size_t kMaxPointImageCols = 3;
+
+struct PointImage {
+    std::string label;
+    std::vector<uint8_t> bytes;
+};
 
 // True if bytes look like a PNG whose IHDR width/height are in (0, maxDim]
 // and whose size is at most maxBytes. Used before wxImage decode.
@@ -29,6 +35,47 @@ inline bool pngIhdrWithinLimits(const uint8_t* p, size_t len,
     uint32_t h = (uint32_t(p[20]) << 24) | (uint32_t(p[21]) << 16) |
                  (uint32_t(p[22]) << 8) | uint32_t(p[23]);
     return w > 0 && h > 0 && w <= maxDim && h <= maxDim;
+}
+
+inline bool isJpegBlob(const uint8_t* p, size_t len) {
+    return p && len >= 3 && p[0] == 0xFF && p[1] == 0xD8 && p[2] == 0xFF;
+}
+
+// True if bytes look like a JPEG whose SOF width/height are in (0, maxDim]
+// and whose size is at most maxBytes. Used before wxImage decode.
+inline bool jpegSofWithinLimits(const uint8_t* p, size_t len,
+                                size_t maxBytes = kMaxPngBlobBytes,
+                                uint32_t maxDim = kMaxPngDecodeDim) {
+    if (!isJpegBlob(p, len) || len > maxBytes) return false;
+    size_t pos = 2;
+    while (pos + 4 <= len) {
+        if (p[pos] != 0xFF) return false;
+        while (pos < len && p[pos] == 0xFF) pos++;
+        if (pos >= len) return false;
+        uint8_t marker = p[pos++];
+        if (marker == 0xD9 || marker == 0xDA) return false; // EOI / SOS before SOF
+        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) continue; // standalone
+        if (pos + 2 > len) return false;
+        uint16_t segLen = (uint16_t(p[pos]) << 8) | uint16_t(p[pos + 1]);
+        if (segLen < 2 || pos + segLen > len) return false;
+        bool isSof = (marker >= 0xC0 && marker <= 0xCF &&
+                      marker != 0xC4 && marker != 0xC8 && marker != 0xCC);
+        if (isSof) {
+            if (segLen < 7) return false;
+            uint32_t h = (uint32_t(p[pos + 3]) << 8) | uint32_t(p[pos + 4]);
+            uint32_t w = (uint32_t(p[pos + 5]) << 8) | uint32_t(p[pos + 6]);
+            return w > 0 && h > 0 && w <= maxDim && h <= maxDim;
+        }
+        pos += segLen;
+    }
+    return false;
+}
+
+inline bool imageBlobWithinLimits(const uint8_t* p, size_t len,
+                                  size_t maxBytes = kMaxPngBlobBytes,
+                                  uint32_t maxDim = kMaxPngDecodeDim) {
+    return pngIhdrWithinLimits(p, len, maxBytes, maxDim) ||
+           jpegSofWithinLimits(p, len, maxBytes, maxDim);
 }
 
 struct ColumnMeta {
@@ -50,9 +97,9 @@ struct DataSet {
     // Get a column's min and max values
     void columnRange(size_t col, float& minVal, float& maxVal) const;
 
-    // Name of a parquet binary PNG column, if present. Bytes are not stored
-    // here — DataManager::readPointImage() loads one row on demand.
-    std::string pointImageColumnName;
+    // Names of parquet binary image columns (PNG/JPEG, up to kMaxPointImageCols).
+    // Bytes are not stored here — DataManager::readPointImages() loads one row on demand.
+    std::vector<std::string> pointImageColumnNames;
 };
 
 class DataManager {
@@ -68,9 +115,9 @@ public:
     const std::string& errorMessage() const { return m_error; }
     const std::string& filePath() const { return m_filePath; }
 
-    bool hasPointImages() const { return !m_pngFileRows.empty(); }
-    // Load the PNG for one dataset row from the source parquet (cached).
-    bool readPointImage(size_t row, std::vector<uint8_t>& out) const;
+    bool hasPointImages() const { return !m_pngFileRows.empty() && !m_imageParquetCols.empty(); }
+    // Load up to kMaxPointImageCols images for one dataset row from the source parquet (cached).
+    bool readPointImages(size_t row, std::vector<PointImage>& out) const;
 
     // Remove rows where selection[row] > 0. Returns number of rows removed.
     size_t removeSelectedRows(const std::vector<int>& selection);
@@ -97,9 +144,9 @@ private:
     std::string m_error;
     char m_delimiter = ' ';  // whitespace by default
 
-    // Lazy PNG: parquet column index and per-dataset-row file row.
-    int m_pngParquetCol = -1;
+    // Lazy point images: parquet column indices and per-dataset-row file row.
+    std::vector<int> m_imageParquetCols;
     std::vector<int64_t> m_pngFileRows;
     mutable int64_t m_pngCacheFileRow = -1;
-    mutable std::vector<uint8_t> m_pngCache;
+    mutable std::vector<PointImage> m_imageCache;
 };

@@ -146,6 +146,7 @@ private:
     double m_dragStartRowHeight0 = 0, m_dragStartRowHeight1 = 0;
 
     void LayoutGrid();
+    void PositionOverflowArrows(int plotIndex);
     void OnGridSize(wxSizeEvent& event);
     void OnGridMouse(wxMouseEvent& event);
     DividerHit HitTestDivider(int x, int y, int& col, int& row);

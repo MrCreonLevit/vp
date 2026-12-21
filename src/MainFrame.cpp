@@ -6,6 +6,7 @@
 #include <wx/popupwin.h>
 #include <wx/progdlg.h>
 #include <wx/mstream.h>
+#include <wx/display.h>
 #include <algorithm>
 #include <cmath>
 #include <random>
@@ -64,16 +65,12 @@ static void mat3Identity(float* m) {
     std::memcpy(m, id, sizeof(id));
 }
 
-// Lightweight tooltip popup for displaying point values
+// Lightweight tooltip popup for displaying point values and up to kMaxPointImageCols images
 class PointTooltip : public wxPopupWindow {
 public:
     PointTooltip(wxWindow* parent) : wxPopupWindow(parent, wxBORDER_SIMPLE) {
         SetBackgroundColour(wxColour(25, 25, 38));
-        m_sizer = new wxBoxSizer(wxVERTICAL);
-
-        m_imageBitmap = new wxStaticBitmap(this, wxID_ANY, wxNullBitmap);
-        m_imageBitmap->Hide();
-        m_sizer->Add(m_imageBitmap, 0, wxALL, 4);
+        m_sizer = new wxBoxSizer(wxHORIZONTAL);
 
         m_text = new wxStaticText(this, wxID_ANY, "");
         m_text->SetForegroundColour(wxColour(200, 210, 230));
@@ -82,45 +79,118 @@ public:
         font.SetPointSize(font.GetPointSize() - 1);
         font.SetFamily(wxFONTFAMILY_TELETYPE);
         m_text->SetFont(font);
-        m_sizer->Add(m_text, 0, wxALL, 4);
+        m_sizer->Add(m_text, 0, wxALL | wxALIGN_TOP, 6);
+
+        m_imageRow = new wxBoxSizer(wxVERTICAL);
+        for (size_t i = 0; i < kMaxPointImageCols; ++i) {
+            auto* slot = new wxPanel(this);
+            slot->SetBackgroundColour(wxColour(25, 25, 38));
+            auto* vs = new wxBoxSizer(wxVERTICAL);
+
+            auto* bmp = new wxStaticBitmap(slot, wxID_ANY, wxNullBitmap);
+            vs->Add(bmp, 0, wxALIGN_CENTER_HORIZONTAL);
+
+            auto* lbl = new wxStaticText(slot, wxID_ANY, "");
+            lbl->SetForegroundColour(wxColour(150, 160, 185));
+            lbl->SetBackgroundColour(wxColour(25, 25, 38));
+            auto lfont = lbl->GetFont();
+            lfont.SetPointSize(std::max(8, lfont.GetPointSize() - 2));
+            lbl->SetFont(lfont);
+            lbl->Hide();
+            vs->Add(lbl, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, 2);
+
+            slot->SetSizer(vs);
+            slot->Hide();
+            int flags = wxALIGN_CENTER_HORIZONTAL | (i > 0 ? wxTOP : 0);
+            m_imageRow->Add(slot, 0, flags, i > 0 ? 8 : 0);
+            m_slots[i] = {slot, bmp, lbl};
+        }
+        m_sizer->Add(m_imageRow, 0, wxTOP | wxBOTTOM | wxRIGHT | wxLEFT | wxALIGN_TOP, 8);
 
         SetSizer(m_sizer);
     }
 
-    void ShowAt(const wxString& content, const wxPoint& screenPos,
-                const std::vector<uint8_t>* pngData = nullptr) {
+    void ShowAt(const wxString& content, const wxPoint& cursorScreenPos,
+                const std::vector<PointImage>& images) {
         m_text->SetLabel(content);
 
-        if (pngData && !pngData->empty() &&
-            pngIhdrWithinLimits(pngData->data(), pngData->size())) {
-            wxMemoryInputStream stream(pngData->data(), pngData->size());
-            wxImage img(stream, wxBITMAP_TYPE_PNG);
-            if (img.IsOk()) {
-                // Scale to reasonable tooltip size (max 128px on longest side)
-                int maxDim = 128;
-                int w = img.GetWidth(), h = img.GetHeight();
-                if (w > maxDim || h > maxDim) {
-                    double scale = (double)maxDim / std::max(w, h);
-                    img.Rescale((int)(w * scale), (int)(h * scale), wxIMAGE_QUALITY_BILINEAR);
-                }
-                m_imageBitmap->SetBitmap(wxBitmap(img));
-                m_imageBitmap->Show();
-            } else {
-                m_imageBitmap->Hide();
+        const int maxH = 200;
+        const int maxW = 340;
+        size_t shown = 0;
+        std::vector<std::pair<wxBitmap, wxString>> decoded;
+        decoded.reserve(std::min(images.size(), kMaxPointImageCols));
+
+        for (size_t i = 0; i < images.size() && decoded.size() < kMaxPointImageCols; ++i) {
+            const auto& bytes = images[i].bytes;
+            if (bytes.empty() || !imageBlobWithinLimits(bytes.data(), bytes.size()))
+                continue;
+            wxMemoryInputStream stream(bytes.data(), bytes.size());
+            wxBitmapType imgType = isJpegBlob(bytes.data(), bytes.size())
+                ? wxBITMAP_TYPE_JPEG : wxBITMAP_TYPE_PNG;
+            wxImage img(stream, imgType);
+            if (!img.IsOk())
+                continue;
+            int w = img.GetWidth(), h = img.GetHeight();
+            if (w > maxW || h > maxH) {
+                double scale = std::min((double)maxW / w, (double)maxH / h);
+                img.Rescale(std::max(1, (int)std::round(w * scale)),
+                            std::max(1, (int)std::round(h * scale)),
+                            wxIMAGE_QUALITY_BICUBIC);
             }
-        } else {
-            m_imageBitmap->Hide();
+            decoded.emplace_back(wxBitmap(img), wxString::FromUTF8(images[i].label));
         }
+
+        bool showLabels = decoded.size() > 1;
+        for (size_t i = 0; i < kMaxPointImageCols; ++i) {
+            if (i < decoded.size()) {
+                m_slots[i].bitmap->SetBitmap(decoded[i].first);
+                if (showLabels && !decoded[i].second.empty()) {
+                    m_slots[i].label->SetLabel(decoded[i].second);
+                    m_slots[i].label->Show();
+                } else {
+                    m_slots[i].label->Hide();
+                }
+                m_slots[i].panel->Layout();
+                m_slots[i].panel->Fit();
+                m_slots[i].panel->Show();
+                shown++;
+            } else {
+                m_slots[i].panel->Hide();
+            }
+        }
+        m_sizer->Show(m_imageRow, shown > 0);
 
         Layout();
         Fit();
-        SetPosition(screenPos);
+
+        // Keep tooltip inside the current display's work area
+        wxSize sz = GetSize();
+        wxPoint pos(cursorScreenPos.x + 12, cursorScreenPos.y + 12);
+        int dispIdx = wxDisplay::GetFromPoint(cursorScreenPos);
+        if (dispIdx == wxNOT_FOUND) dispIdx = 0;
+        if (dispIdx >= 0 && dispIdx < (int)wxDisplay::GetCount()) {
+            wxRect area = wxDisplay(dispIdx).GetClientArea();
+            if (pos.x + sz.GetWidth() > area.GetRight())
+                pos.x = cursorScreenPos.x - sz.GetWidth() - 12;
+            if (pos.y + sz.GetHeight() > area.GetBottom())
+                pos.y = cursorScreenPos.y - sz.GetHeight() - 12;
+            pos.x = std::max(area.GetLeft(), std::min(pos.x, area.GetRight() - sz.GetWidth()));
+            pos.y = std::max(area.GetTop(), std::min(pos.y, area.GetBottom() - sz.GetHeight()));
+        }
+
+        SetPosition(pos);
         if (!IsShown()) Show();
     }
 
 private:
+    struct ImageSlot {
+        wxPanel* panel = nullptr;
+        wxStaticBitmap* bitmap = nullptr;
+        wxStaticText* label = nullptr;
+    };
     wxBoxSizer* m_sizer;
-    wxStaticBitmap* m_imageBitmap;
+    wxBoxSizer* m_imageRow;
+    ImageSlot m_slots[kMaxPointImageCols];
     wxStaticText* m_text;
 };
 
@@ -1238,14 +1308,12 @@ void MainFrame::RebuildGrid() {
             m_hoveredDataRow = dataRow;
             wxString text = BuildTooltipText(dataRow);
 
-            const std::vector<uint8_t>* pngData = nullptr;
-            std::vector<uint8_t> pngBuf;
-            if (m_dataManager.readPointImage(static_cast<size_t>(dataRow), pngBuf))
-                pngData = &pngBuf;
+            std::vector<PointImage> pointImages;
+            m_dataManager.readPointImages(static_cast<size_t>(dataRow), pointImages);
 
             if (pi >= 0 && pi < (int)m_tooltips.size()) {
                 wxPoint screenPos = m_canvases[pi]->ClientToScreen(wxPoint(sx, sy));
-                m_tooltips[pi]->ShowAt(text, screenPos + wxPoint(12, 12), pngData);
+                m_tooltips[pi]->ShowAt(text, screenPos, pointImages);
             }
             for (int j = 0; j < (int)m_tooltips.size(); j++) {
                 if (j != pi) m_tooltips[j]->Hide();
@@ -1427,50 +1495,7 @@ void MainFrame::RebuildGrid() {
             pw2.arrowTop->Show(top);
             pw2.arrowBottom->Show(bottom);
 
-            // Raise visible arrows above tick panels and other siblings
-            if (left) pw2.arrowLeft->Raise();
-            if (right) pw2.arrowRight->Raise();
-            if (top) pw2.arrowTop->Raise();
-            if (bottom) pw2.arrowBottom->Raise();
-
-            // Compute canvas position relative to cellPanel (arrow parent)
-            wxPoint canvasPos(0, 0);
-            wxWindow* w = m_canvases[pi];
-            while (w && w != pw2.cellPanel) {
-                wxPoint pp = w->GetPosition();
-                canvasPos.x += pp.x;
-                canvasPos.y += pp.y;
-                w = w->GetParent();
-            }
-            wxSize canvasSize = m_canvases[pi]->GetClientSize();
-
-            int cx = canvasPos.x + canvasSize.GetWidth() / 2;
-            int cy = canvasPos.y + canvasSize.GetHeight() / 2;
-
-            if (left) {
-                wxSize sz = pw2.arrowLeft->GetBestSize();
-                pw2.arrowLeft->SetSize(sz);
-                pw2.arrowLeft->SetPosition(wxPoint(canvasPos.x - sz.GetWidth() - 1,
-                                                    cy - sz.GetHeight() / 2));
-            }
-            if (right) {
-                wxSize sz = pw2.arrowRight->GetBestSize();
-                pw2.arrowRight->SetSize(sz);
-                pw2.arrowRight->SetPosition(wxPoint(canvasPos.x + canvasSize.GetWidth() + 1,
-                                                     cy - sz.GetHeight() / 2));
-            }
-            if (top) {
-                wxSize sz = pw2.arrowTop->GetBestSize();
-                pw2.arrowTop->SetSize(sz);
-                pw2.arrowTop->SetPosition(wxPoint(cx - sz.GetWidth() / 2,
-                                                   canvasPos.y - sz.GetHeight() - 1));
-            }
-            if (bottom) {
-                wxSize sz = pw2.arrowBottom->GetBestSize();
-                pw2.arrowBottom->SetSize(sz);
-                pw2.arrowBottom->SetPosition(wxPoint(cx - sz.GetWidth() / 2,
-                                                      canvasPos.y + canvasSize.GetHeight() + 1));
-            }
+            PositionOverflowArrows(pi);
         };
 
         canvas->Bind(wxEVT_LEFT_DOWN, [this, i](wxMouseEvent& evt) {
@@ -2367,10 +2392,71 @@ void MainFrame::LayoutGrid() {
             if (cell) {
                 cell->SetSize(x, y, colPx[c], rowPx[r]);
                 cell->Layout();
+                PositionOverflowArrows(idx);
             }
             x += colPx[c] + GRID_GAP;
         }
         y += rowPx[r] + GRID_GAP;
+    }
+}
+
+void MainFrame::PositionOverflowArrows(int pi) {
+    if (pi < 0 || pi >= (int)m_plotWidgets.size() || pi >= (int)m_canvases.size())
+        return;
+    auto& pw2 = m_plotWidgets[pi];
+    if (!pw2.cellPanel || !m_canvases[pi])
+        return;
+
+    bool left   = pw2.arrowLeft   && pw2.arrowLeft->IsShown();
+    bool right  = pw2.arrowRight  && pw2.arrowRight->IsShown();
+    bool top    = pw2.arrowTop    && pw2.arrowTop->IsShown();
+    bool bottom = pw2.arrowBottom && pw2.arrowBottom->IsShown();
+    if (!left && !right && !top && !bottom)
+        return;
+
+    // Raise visible arrows above tick panels and other siblings
+    if (left)   pw2.arrowLeft->Raise();
+    if (right)  pw2.arrowRight->Raise();
+    if (top)    pw2.arrowTop->Raise();
+    if (bottom) pw2.arrowBottom->Raise();
+
+    // Compute canvas position relative to cellPanel (arrow parent)
+    wxPoint canvasPos(0, 0);
+    wxWindow* w = m_canvases[pi];
+    while (w && w != pw2.cellPanel) {
+        wxPoint pp = w->GetPosition();
+        canvasPos.x += pp.x;
+        canvasPos.y += pp.y;
+        w = w->GetParent();
+    }
+    wxSize canvasSize = m_canvases[pi]->GetClientSize();
+
+    int cx = canvasPos.x + canvasSize.GetWidth() / 2;
+    int cy = canvasPos.y + canvasSize.GetHeight() / 2;
+
+    if (left) {
+        wxSize sz = pw2.arrowLeft->GetBestSize();
+        pw2.arrowLeft->SetSize(sz);
+        pw2.arrowLeft->SetPosition(wxPoint(canvasPos.x - sz.GetWidth() - 1,
+                                           cy - sz.GetHeight() / 2));
+    }
+    if (right) {
+        wxSize sz = pw2.arrowRight->GetBestSize();
+        pw2.arrowRight->SetSize(sz);
+        pw2.arrowRight->SetPosition(wxPoint(canvasPos.x + canvasSize.GetWidth() + 1,
+                                            cy - sz.GetHeight() / 2));
+    }
+    if (top) {
+        wxSize sz = pw2.arrowTop->GetBestSize();
+        pw2.arrowTop->SetSize(sz);
+        pw2.arrowTop->SetPosition(wxPoint(cx - sz.GetWidth() / 2,
+                                          canvasPos.y - sz.GetHeight() - 1));
+    }
+    if (bottom) {
+        wxSize sz = pw2.arrowBottom->GetBestSize();
+        pw2.arrowBottom->SetSize(sz);
+        pw2.arrowBottom->SetPosition(wxPoint(cx - sz.GetWidth() / 2,
+                                             canvasPos.y + canvasSize.GetHeight() + 1));
     }
 }
 
