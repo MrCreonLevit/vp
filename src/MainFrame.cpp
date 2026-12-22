@@ -1257,6 +1257,8 @@ void MainFrame::RebuildGrid() {
                                             fmtVal(dLeft, cfg.xCol), fmtVal(dRight, cfg.xCol),
                                             fmtVal(dBottom, cfg.yCol), fmtVal(dTop, cfg.yCol),
                                             selCount, ds.numRows, pct));
+            if (auto* sb = GetStatusBar())
+                sb->Update();
         };
 
         canvas->SetBrushColors(m_brushColors);

@@ -1251,11 +1251,6 @@ void WebGPUCanvas::UpdateSelectionRect() {
     ScreenToWorld(m_selectStart.x, m_selectStart.y, wx0, wy0);
     ScreenToWorld(m_selectEnd.x, m_selectEnd.y, wx1, wy1);
 
-    // Fire coordinate callback
-    if (onSelectionDrag)
-        onSelectionDrag(m_plotIndex, std::min(wx0, wx1), std::min(wy0, wy1),
-                        std::max(wx0, wx1), std::max(wy0, wy1));
-
     // Build outline as 4 thin quads in world space (rendered with main projection)
     float t = 0.003f / m_zoomX;  // scale thickness by zoom so it stays visible
     float tY = 0.003f / m_zoomY;
@@ -1712,6 +1707,8 @@ void WebGPUCanvas::OnMouse(wxMouseEvent& event) {
                 m_hasLastRect = true;
                 m_showLastRect = true;
                 BuildSelRectFromWorld();
+                if (onSelectionDrag)
+                    onSelectionDrag(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1);
             }
             m_selecting = false;
         }
@@ -1719,6 +1716,8 @@ void WebGPUCanvas::OnMouse(wxMouseEvent& event) {
             // Paint-extend complete: rect stays where it ended
             m_showLastRect = true;
             BuildSelRectFromWorld();
+            if (onSelectionDrag)
+                onSelectionDrag(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1);
         }
         m_painting = false;
         if (m_translating && m_hasLastRect) {
@@ -1731,6 +1730,8 @@ void WebGPUCanvas::OnMouse(wxMouseEvent& event) {
             }
             m_showLastRect = true;
             BuildSelRectFromWorld();
+            if (onSelectionDrag)
+                onSelectionDrag(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1);
         }
         m_translating = false;
         m_panning = false;
@@ -1769,6 +1770,8 @@ void WebGPUCanvas::OnMouse(wxMouseEvent& event) {
                 if (onBrushRect)
                     onBrushRect(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1, brushMode);
             }
+            if (onSelectionDrag)
+                onSelectionDrag(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1);
             if (m_deferRedraws) {
                 // Show lightweight native overlay rectangle
                 int sx0, sy0, sx1, sy1;
@@ -1794,6 +1797,8 @@ void WebGPUCanvas::OnMouse(wxMouseEvent& event) {
             int paintMode = m_paintErase ? 2 : 1;
             if (onBrushRect)
                 onBrushRect(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1, paintMode);
+            if (onSelectionDrag)
+                onSelectionDrag(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1);
             if (m_deferRedraws) {
                 int sx0, sy0, sx1, sy1;
                 WorldToScreen(m_lastRectX0, m_lastRectY1, sx0, sy0);
@@ -1821,6 +1826,8 @@ void WebGPUCanvas::OnMouse(wxMouseEvent& event) {
                 m_lastRectX1 = std::max(wx0, wx1);
                 m_lastRectY1 = std::max(wy0, wy1);
                 m_hasLastRect = true;
+                if (onSelectionDrag)
+                    onSelectionDrag(m_plotIndex, m_lastRectX0, m_lastRectY0, m_lastRectX1, m_lastRectY1);
             }
             if (m_deferRedraws) {
                 ShowSelectionOverlay(
